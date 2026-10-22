@@ -185,3 +185,17 @@ Flash map: 0x100000-0x10FFFF = user area ($USERDAT), 0x110000-0x1FFFFF = OS. No 
 - Live test (`work/samplive.py`, loads via dspw): the VS stopped answering MIDI during the first core-1 load (ping
   fails afterwards). Unknown yet whether it hung or lost power; check the screen, power-cycle, then retry with a
   read-back after each step.
+
+### Live sampler results (2026-10-22, over the loop, no flash)
+- **Recording into ERAM + pitched playback works on hw:** 1 kHz take back at 1000.1 / 1500.8 / 500.0 / 1498.7 Hz.
+- **Roland's core-1 head word 0x1D (ERAM WRITE, 0x21 eramwr = B = 0) zeroes pos + 0 every sample** = sweeps the whole
+  ERAM every 2^18 samples and wiped takes. Rosetta turns it off (vssamp.HEAD_PATCH {0x1D: 0}).
+- **ERAM offset probes** (`work/eramwrap.py K`: write @0, read @K, burst in, find the echo):
+  K = 0x89D: 50 ms; 0x1089D (bit 16): 1.49 s, clean; 0x4089D (bit 18): 50 ms = **aliases at 2^18**;
+  0x2089D (bit 17): echo at 50 ms AND at 2.97 s; 0x3089D: chopped fragments at -69 dB. A 50 ms delay on a 12 s tone
+  is solid throughout. => **offset bit 17 misbehaves (sometimes dropped, sometimes honoured)**; copies at 0x20000 /
+  0x30000 are unreliable.
+- Copies at 0 and 0x10000 only (the SP-808 layout): 10 of 12 triggers OK (4 copies: 5 of 8). Remaining suspect:
+  negative READvar offsets (X >= 32768 samples back -> two's complement sets bit 17). Next: keep every read offset
+  positive and below 2^17 (bias var by +0x10000 samples), then retest 20+ triggers over time.
+- Test tone level 0.2 from now on (the user saw red on the interface with 0.5).

@@ -30,7 +30,10 @@ def vslot(v, k): return 0x68 + 12 * v + 2 * k
 PHI, LVL, NX, SMP, OUT = range(5)
 G = START
 V0, VSTRIDE = G + 30, 46
-COPIES = (0, 0x10000, 0x20000, 0x30000)
+COPIES = (0, 0x10000)                      # 0x20000 / 0x30000: offset bit 17 misbehaves on the VS (hw probe)
+# Roland's head writes 0 to ERAM pos + 0 every sample (word 0x1D: WRITE start, 0x21 eramwr = B = 0): with the clear
+# loop gone that still sweeps the whole ERAM every 2^18 samples (5.9 s) and wiped the takes on hw. Off for Rosetta.
+HEAD_PATCH = {0x1D: 0}
 
 
 def op30(mck, acc_b=False, clear=True, flip=False, mem=0):
@@ -145,6 +148,7 @@ def simulate(f_in=1000.0, rec_s=0.3, ratios=(1.0, 1.5, 0.5, 2 ** (7 / 12))):
     import math
     nv = len(ratios)
     prog = live_head() + words(nv) + [0] * (768 - END)
+    for i, w in HEAD_PATCH.items(): prog[i] = w
     _, params, eram_t = build(nv)
     gram = [0] * 256; eram = esp.Eram(18)
     core = esp.Core(prog, gram, eram, name='core1')
