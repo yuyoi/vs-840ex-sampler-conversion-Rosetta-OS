@@ -92,6 +92,6 @@ if __name__ == '__main__':
     print('TONE: first', ours[:5], 'min/max', min(ours), max(ours), 'wraps in %d samples: %d (expect %.1f)'
           % (len(ours), jumps, len(ours) * hz / FS))
     th = simulate('THRU')
-    print('THRU: our C0 =', th[-1][0], '(inputs 1000+2000+3000+4000, x 32/64 -> expect 5000)')
+    print('THRU: our C0 =', th[-1][0], '(inputs 1000+2000+3000+4000 at unity -> expect 10000)')
     bo = simulate('BOTH')
     print('BOTH: min/max', min(x for x, _ in bo), max(x for x, _ in bo))
