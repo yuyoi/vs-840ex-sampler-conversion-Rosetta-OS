@@ -213,3 +213,13 @@ Flash map: 0x100000-0x10FFFF = user area ($USERDAT), 0x110000-0x1FFFFF = OS. No 
   hw run hid it because the old loop held the same 1 kHz). Now the voice subtracts half the loop (0x800000 in 16.8)
   before the x16 and adds 32768 samples after: offset = X mod 65536 in 0..65535 = always the latest pass, never
   negative. **hw: fresh 700 Hz take, 24/24 right incl. the first trigger right after REC stops.** 50 words/voice.
+
+## 0.14: SAMPLER page (2026-10-22)
+- `tools/sampfw.py` (H8S): sp_load (vssamp region, all voices' reads on, t = 0, hold; word 0x1D off), sp_rec_on/off
+  (coefficients), sp_note (r0l note, r0h velocity: round robin, pitch 2^((n-60)/12), table of 128 x 3 delta fields),
+  sp_all_off. Every DSP word written twice through ROM 0x5A3A (it skips writes while its lock 0x5B5804 is set).
+- midirem: note on/off on channels 1-15 -> note_hook (sp_note; ignored unless the SAMPLER page is open).
+- Page: REC (toggle, 1.4S / ON) / PLAY (C4) / PLAY -12 / PLAY +7 / STOP ALL; core 0 = input monitor + sampler.
+  EXIT: voices + REC off, core 0 back to Roland's words; the core-1 program stays (take kept).
+- Emulator test (build_v014 --test): the core-1 image after load / rec on / rec off / play / note on / note off / exit
+  matches the vssamp model; screens inspected. Not on hw yet.

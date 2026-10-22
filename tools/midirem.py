@@ -8,6 +8,7 @@ Events: Roland's queue, posted with OS 0x11D44E (12-byte event on the caller's s
 Protocol (PC -> VS, all numbers in SysEx are sent as 4-bit nibbles, high nibble first):
   Note On ch 16 (9F nn vv, vv > 0)   key press, nn = key code (key-name table 0x1F6F2E)
   CC 1 on ch 16 (BF 01 vv)           dial, delta = vv - 64
+  Note On / Off ch 1-15              -> note_hook (the sampler), when the build passes one
   F0 7D 56 01 F7                     ping   -> F0 7D 56 41 <15 bytes version> F7
   F0 7D 56 02 a*6 n*2 F7             read n (<= 64) bytes at a -> F0 7D 56 42 <2n nibbles> F7
   F0 7D 56 03 a*6 (d*2)... F7        write bytes at a          -> F0 7D 56 43 F7
@@ -20,7 +21,8 @@ DSP_WORD, DSP_LATCH, LATCH_SHADOW = 0x5A3A, 0x4DCA, 0x5B5801
 SX_MAX = 0x90
 
 
-def emit(a, ram, version):
+def emit(a, ram, version, note_hook=None):
+    """note_hook: label called with r0l = note, r0h = velocity (0 = off) for note on / off on channels 1-15"""
     STATUS, NEED, NDATA, D0, D1, SXON = ram, ram + 1, ram + 2, ram + 3, ram + 4, ram + 5
     SXLEN, SCR, BUF = ram + 6, ram + 8, ram + 0x10
     end = BUF + SX_MAX
@@ -115,7 +117,17 @@ def emit(a, ram, version):
     a.label('mp_d1')
     a.mov_b_to_abs('r6l', D1); a.mov_b_imm(0, 'r0l'); a.mov_b_to_abs('r0l', NDATA)
     a.mov_b_from_abs(STATUS, 'r0l')
-    a.cmp_b_imm(0x9F, 'r0l'); a.bne('mp_cc')
+    a.cmp_b_imm(0x9F, 'r0l'); a.beq16('mp_key')
+    if note_hook:
+        a.mov_b_rr('r0l', 'r1l'); a.and_b_imm(0xF0, 'r1l')
+        a.cmp_b_imm(0x90, 'r1l'); a.beq16('mp_non')
+        a.cmp_b_imm(0x80, 'r1l'); a.beq16('mp_noff')
+    a.bra16('mp_cc')
+    if note_hook:
+        a.label('mp_non'); a.mov_b_from_abs(D1, 'r0h'); a.bra('mp_note')
+        a.label('mp_noff'); a.mov_b_imm(0, 'r0h')
+        a.label('mp_note'); a.mov_b_from_abs(D0, 'r0l'); a.bsr16(note_hook); a.bra16('mp_next')
+    a.label('mp_key')
     a.mov_b_from_abs(D1, 'r0l'); a.cmp_b_imm(0, 'r0l'); a.beq16('mp_next')       # note off as velocity 0
     a.mov_b_from_abs(D0, 'r0l'); a.extu_w(0); a.bsr16('post_key'); a.bra16('mp_next')
     a.label('mp_cc')
