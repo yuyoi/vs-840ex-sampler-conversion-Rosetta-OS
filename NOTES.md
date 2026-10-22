@@ -157,3 +157,31 @@ Flash map: 0x100000-0x10FFFF = user area ($USERDAT), 0x110000-0x1FFFFF = OS. No 
 - **Analog inputs = g[17] g[19] g[41] g[43]** (hw scan over the loop: PC 1 kHz into INPUT 1 shows up only in g[17],
   -49.6 dBFS at unity with the INPUT 1 trim low; core 1's g[82] carries it too). **g[0B] g[0D] g[0F] g[11] = the disk
   track streams**, not inputs. THRU via g[17] verified live: 999.6 Hz back on PHONES. 0.11 uses these, unity gain.
+
+## Quiet boot: the "Setup ERROR" (2026-10-22, 0.12)
+- Roland's IDE drive setup 0x126F76 (reached indirectly): 10 soft resets (0x60001C = 0C / 08, 100 ms each), waits up to
+  200 x 100 ms for BSY clear, then **0x126DF4 checks the reset signature**: seccnt (0x600004) = 1, secnum (0x600006)
+  = 1, then either cyl 00/00 + status & 0xFD = 0x50 + alt status (0x60001C) & 0xFD = 0x50 (ATA, 0xFFF8A9 = 0) or
+  cyl 14/EB (ATAPI Zip, 0xFFF8A9 = 1). Fail -> 0xFFF93A = 0x8016 (= -32746) and `jsr 0xFFF856` (RAM vector ->
+  0x12346E = error box + wait for a key) at 0x127022. Task-file regs: 0x600000 + 2n, control block 0x600010 + 2n.
+- 0.12: the popup call becomes `sub.w r0,r0; nop` (same path as pressing ENTER, no key needed); the final check call
+  at 0x12700E goes through `idediag`, which logs seccnt secnum cyl_lo cyl_hi head status altst error + the result
+  (.w) + a call count (.w) at **0xFFEFC0** (read over MIDI: `vsremote.py read 0xFFEFC0 12`). Next: make the check
+  accept the CF from what the log shows.
+- With no drive the status reads FF (BSY) and the setup waits the full 20 s.
+
+## Sampler on core 1 (2026-10-22)
+- **Core 1 has the ERAM** (VS boot program core 1 has ERAM E bytes; the live program writes it). After a Rosetta boot
+  (no song load) live core 1 = Roland's routing 0x00-0x75 (inputs g[17] g[19] g[41] g[43] -> g[A6]-g[AC], returns
+  g[80] g[82]) + **an ERAM clear loop 0x76-0x290** (zeros at 89 offsets 2979 apart = ~265k words: ERAM = 2^18 words,
+  4 Mbit). That loop is free space for Rosetta: 539 words.
+- GRAM cells unused by both live programs: g[46]-g[7E], g[B6]-g[BE], g[C4]-g[FE] (even, with the odd neighbour).
+  Cross-core pattern: write g[m], the other core reads g[m + 1] (pointer moves by 1 per sample).
+- `tools/vssamp.py`: the SP-808 KEYS voice without osc/filter (46 words per voice; 4 voices end at 0x152, room for
+  ~11). Records g[17] at 4 ERAM copies (0, 0x10000, 0x20000, 0x30000: the 16.8 phase wraps at 65536 samples, the
+  copies keep it pointing at the take; max take 1.48 s for now). Sum -> g[B6]; the core-0 block (vsdsp, word 11)
+  adds g[B7] * samp. **Simulated: 1 kHz take plays at 1000.1 / 1500.2 / 497.8 / 1498.3 Hz for ratios 1 / 1.5 / 0.5
+  / +7 semitones.**
+- Live test (`work/samplive.py`, loads via dspw): the VS stopped answering MIDI during the first core-1 load (ping
+  fails afterwards). Unknown yet whether it hung or lost power; check the screen, power-cycle, then retry with a
+  read-back after each step.

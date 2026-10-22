@@ -21,6 +21,7 @@ EXEC_LIMIT = 0x291                         # core 0 runs only ~0x291 words per s
 PH = 0x44
 INPUTS = (0x17, 0x19, 0x41, 0x43)             # analog inputs (hw scan 2026-10-22: INPUT 1 = g[17]); g[0B]-g[11] = disk tracks
 OUTPUTS = (0xC0, 0xC2, 0x96, 0x98, 0x9E)
+SAMP_G = 0xB7                                # the core-1 sampler's sum (vssamp.py writes g[B6])
 FS = 44100
 
 
@@ -31,8 +32,9 @@ def osc_coefs(hz):
     return a, b, (a * 32768 + b * 512) * FS / (1 << 24)
 
 
-def block(tone_lvl, in_lvl, hz=440.0):
-    """32 DSP-view words: saw (tone_lvl/128 of full scale) + inputs (in_lvl/64 each) -> all outputs"""
+def block(tone_lvl, in_lvl, hz=440.0, samp_lvl=0):
+    """32 DSP-view words: saw (tone_lvl/128 of full scale) + inputs (in_lvl/64 each) + the core-1 sampler
+    (g[B7], samp_lvl/64) -> all outputs"""
     a, b, _ = osc_coefs(hz)
     w = [0] * TEST_LEN
     w[0] = E(0x04, PH + 1, 6, 64)            # A = last sample's phase (i[PH+1] = the cell written one sample ago)
@@ -42,12 +44,13 @@ def block(tone_lvl, in_lvl, hz=440.0):
     w[6] = E(0x14, PH, 7, tone_lvl)          # B = saw * tone_lvl >> 7
     for k, g in enumerate(INPUTS):
         w[7 + k] = E(0x20, g, 3, in_lvl)     # B += g[in] * in_lvl >> 6   (op 0x20, sh = 3: acc B, shift 6)
+    w[11] = E(0x20, SAMP_G, 3, samp_lvl)     # B += sampler * samp_lvl >> 6
     for k, g in enumerate(OUTPUTS):
-        w[13 + k] = E(0x3C, g, 7, 0)         # g[out] = sat(B) (B as of word 10)
+        w[14 + k] = E(0x3C, g, 7, 0)         # g[out] = sat(B) (B as of word 11)
     return w
 
 
-MODES = {'TONE': (16, 0), 'THRU': (0, 64), 'BOTH': (12, 64)}   # inputs at unity (the raw ADC level is low)
+MODES = {'TONE': (16, 0), 'THRU': (0, 64), 'BOTH': (12, 64), 'SAMP': (0, 0, 440.0, 64)}   # inputs at unity (the raw ADC level is low)
 
 
 def to_bytes(words):
@@ -79,7 +82,7 @@ def simulate(mode, n=400, inputs=(1000, 2000, 3000, 4000)):
     for s in range(n):
         for k, g in enumerate(INPUTS): gram[(g + core.pos) & 0xFF] = inputs[k]   # the codec fills the inputs
         cur.clear(); core.run_sample()
-        out.append((cur.get(TEST_AT + 13), cur.get(0x235)))
+        out.append((cur.get(TEST_AT + 14), cur.get(0x235)))
     return out
 
 
