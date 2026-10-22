@@ -154,3 +154,6 @@ Flash map: 0x100000-0x10FFFF = user area ($USERDAT), 0x110000-0x1FFFFF = OS. No 
 - Live DSP experiments need no flash: `vsremote.py dspw` + record. The OS's own coefficient updates change words
   0x203-0x264 at run time (mixer levels), so restore from the live RAM image, not the OS table.
 - 0.10: block at 0x26E; the boot branch 0x11B4DA always skips the song load (no "Now Loading..." after Rosetta).
+- **Analog inputs = g[17] g[19] g[41] g[43]** (hw scan over the loop: PC 1 kHz into INPUT 1 shows up only in g[17],
+  -49.6 dBFS at unity with the INPUT 1 trim low; core 1's g[82] carries it too). **g[0B] g[0D] g[0F] g[11] = the disk
+  track streams**, not inputs. THRU via g[17] verified live: 999.6 Hz back on PHONES. 0.11 uses these, unity gain.

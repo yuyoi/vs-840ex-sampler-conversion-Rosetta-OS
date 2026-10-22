@@ -19,7 +19,7 @@ from esp import encode as E
 TEST_AT, TEST_LEN = 0x26E, 32               # over the stock level-meter code; INT at 0x28F kept
 EXEC_LIMIT = 0x291                         # core 0 runs only ~0x291 words per sample on the VS (hw, 2026-10-22)
 PH = 0x44
-INPUTS = (0x0B, 0x0D, 0x0F, 0x11)
+INPUTS = (0x17, 0x19, 0x41, 0x43)             # analog inputs (hw scan 2026-10-22: INPUT 1 = g[17]); g[0B]-g[11] = disk tracks
 OUTPUTS = (0xC0, 0xC2, 0x96, 0x98, 0x9E)
 FS = 44100
 
@@ -47,7 +47,7 @@ def block(tone_lvl, in_lvl, hz=440.0):
     return w
 
 
-MODES = {'TONE': (16, 0), 'THRU': (0, 32), 'BOTH': (12, 32)}
+MODES = {'TONE': (16, 0), 'THRU': (0, 64), 'BOTH': (12, 64)}   # inputs at unity (the raw ADC level is low)
 
 
 def to_bytes(words):
