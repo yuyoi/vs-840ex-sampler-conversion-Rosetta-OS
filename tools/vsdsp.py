@@ -2,8 +2,10 @@
 
 Stock core 0 (boot program, 0x291 words from OS 0x1AC0C6, loader 0x113D84) reads the inputs from g[0B] g[0D] g[0F]
 g[11] and writes the master pair g[C0] / g[C2] (other outputs / sends: g[96] g[98] g[8A]-g[90] g[9E]); it ends with
-INT at 0x28F, no jumps. Our block sits after it (TEST_AT = 0x2C0, 32 words), so its writes to the outputs are the
-last ones in every sample and win; turning the block back into the saved stock words gives the stock sound back.
+INT at 0x28F, no jumps. **On the VS core 0 executes only ~0x291 words per sample** (hw: a block at 0x291 or 0x2C0 is
+silent, the same block at 0x26E gives 441 Hz at -20 dBFS on MASTER OUT): so our block replaces the stock level-meter
+code at 0x26E-0x28D (before INT); its output writes come after the stock ones (0x21D / 0x235) and win.
+Turning it back into the saved live words gives the stock sound (and meters) back.
 i[0x44] / i[0x45] are never read or written by the stock program: the oscillator phase lives there.
 
 Host loads words with ROM 0x5A3A (r0 = word * 4, bit 12 = core 1; er1 -> 4 bytes = ROM-order word + E byte),
@@ -14,7 +16,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import esp
 from esp import encode as E
 
-TEST_AT, TEST_LEN = 0x2C0, 32
+TEST_AT, TEST_LEN = 0x26E, 32               # over the stock level-meter code; INT at 0x28F kept
+EXEC_LIMIT = 0x291                         # core 0 runs only ~0x291 words per sample on the VS (hw, 2026-10-22)
 PH = 0x44
 INPUTS = (0x0B, 0x0D, 0x0F, 0x11)
 OUTPUTS = (0xC0, 0xC2, 0x96, 0x98, 0x9E)

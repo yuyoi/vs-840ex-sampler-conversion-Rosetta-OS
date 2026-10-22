@@ -144,3 +144,13 @@ Flash map: 0x100000-0x10FFFF = user area ($USERDAT), 0x110000-0x1FFFFF = OS. No 
   Stock core 0 ends with INT at 0x28F, no jumps; i[44]/i[45] are free.
 - **0.08 SOUND TEST** (tools/vsdsp.py, simulated in esp.py): a 32-word block at core-0 word 0x2C0 = saw 440 Hz
   (-18 dB) and/or the 4 inputs at half gain -> every output candidate; OFF restores the saved stock words.
+
+## First own sound + the execution limit (2026-10-22, over the MIDI + audio loop)
+- vsremote.py over Focusrite MIDI: ping -> "ROSETTA OS 0.09". VS MASTER OUT L -> Focusrite input 1.
+- **Core 0 runs only ~0x291 (657) words per sample on the VS** (SP-808: 768). The TONE block at 0x2C0 or 0x291:
+  silent; the same block at 0x26E (over the stock level-meter code, INT at 0x28F kept): **441 Hz, -20 dBFS on
+  MASTER OUT**. So Rosetta DSP code must replace stock code; nothing after ~0x290 executes.
+- g[C0] / g[C2] = MASTER OUT confirmed (our write after the stock 0x235 wins).
+- Live DSP experiments need no flash: `vsremote.py dspw` + record. The OS's own coefficient updates change words
+  0x203-0x264 at run time (mixer levels), so restore from the live RAM image, not the OS table.
+- 0.10: block at 0x26E; the boot branch 0x11B4DA always skips the song load (no "Now Loading..." after Rosetta).
