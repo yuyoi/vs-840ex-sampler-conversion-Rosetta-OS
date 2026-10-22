@@ -199,3 +199,13 @@ Flash map: 0x100000-0x10FFFF = user area ($USERDAT), 0x110000-0x1FFFFF = OS. No 
   negative READvar offsets (X >= 32768 samples back -> two's complement sets bit 17). Next: keep every read offset
   positive and below 2^17 (bias var by +0x10000 samples), then retest 20+ triggers over time.
 - Test tone level 0.2 from now on (the user saw red on the interface with 0.5).
+- More probes (continuous 12 s tone through a delay line, `VAR=1` = READvar with a constant eramvar): plain READ at
+  0x89D / 0x1089D and READvar at 0x89D / 0x889D / 0x1089D are all solid for 13 s with exact delays. Copies at 0 /
+  0x10000 + a +65536 read bias: still 15/24, failing in time windows => a fixed take drifts out of reach (ERAM is
+  longer than 2^17, bit 17 can't be used to reach further).
+- **Fix = a recirculating loop (vssamp 2026-10-22):** every sample writes pos + 0 with the input (record: coef
+  rec_in 64, rec_fb 0) or with what it wrote 65536 samples ago (hold: READ pos + 0x10000; rec_in 0, rec_fb 64). The
+  take repeats every 65536 samples = the 16.8 phase wrap, so AGE - PHI always points at it, and no access needs
+  bit 17. Recording is now two coefficient writes (no ERAM E-bit toggling). The voices keep the +65536 bias (offsets
+  32768..98303, never negative). **Hardware: 24/24 triggers right** (4 voices x 1 / 1.5 / 0.5, ~40 s, all -56.4 dBFS).
+  Max take 1.48 s for now (longer = more phase bits, a 17.7 format with a 0x1FFFF loop, or slicing).

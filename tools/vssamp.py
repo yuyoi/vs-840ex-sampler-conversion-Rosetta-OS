@@ -29,8 +29,9 @@ FC, FD = 0xFC, 0xFD                            # eramrd landing cells (0x34 mem 
 def vslot(v, k): return 0x68 + 12 * v + 2 * k
 PHI, LVL, NX, SMP, OUT = range(5)
 G = START
-V0, VSTRIDE = G + 30, 46
-COPIES = (0, 0x10000)                      # 0x20000 / 0x30000: offset bit 17 misbehaves on the VS (hw probe)
+V0, VSTRIDE = G + 32, 51
+BIAS = (127, 127, 127, 127, 4)                 # A += 0x400000 * c >> 3 each: sum 512 -> 2^28 = +65536 samples in eramvar
+LOOP = 0x10000                                 # ERAM loop length in samples (= the 16.8 phase wrap)
 # Roland's head writes 0 to ERAM pos + 0 every sample (word 0x1D: WRITE start, 0x21 eramwr = B = 0): with the clear
 # loop gone that still sweeps the whole ERAM every 2^18 samples (5.9 s) and wiped the takes on hw. Off for Rosetta.
 HEAD_PATCH = {0x1D: 0}
@@ -60,14 +61,18 @@ def build(nvoices=NVOICES):
         """an ERAM transaction starting at word w: mode in the start word, imm in the next 4 words' E fields"""
         eram[name] = (w, mode, imm)
     g = G
+    # ERAM = a loop of exactly 65536 samples: every sample writes pos + 0 with either the input (record) or what it
+    # wrote 65536 samples ago (read at pos + 0x10000, hold). The take repeats every 1.48 s, so AGE - PHI (16.8, wraps
+    # at 65536) always points at it; nothing reaches past offset bit 16 (bit 17 misbehaves on the VS, hw probes).
     put(g + 0, E(0x04, AGE + 1, SH6, 64), 'age_g')           # A = AGE_old * 1        (0 = reset)
     put(g + 1, E(0x00, 2, SH7, 32))                           # A += 0x400 * 32 >> 7 = 256
-    put(g + 2, E(0x24, IN_G, 3, 64), 'rec_in')                # B = g[17] * 64 >> 6    (op 0x24, raw sh 3: B, >> 6)
+    put(g + 2, 0); eram_at(g + 2, 0x08, LOOP, 'loop_rd')      # READ pos + 0x10000, commits at g+12
     put(g + 4, E(0x40, AGE, SH7, 0))                          # i[AGE] = raw(A(+1))
-    put(g + 5, E(0x5C, REC, SH7, 0))                          # i[REC] = sat(B(+2))
-    put(g + 6, E(0x34, 0xEB, SH7, 0))                         # eramwr = sat(B(+3)) = the input
-    for k, imm in enumerate(COPIES):                          # write starts at g+7, +13, +19, +25 (6 apart)
-        eram_at(g + 7 + 6 * k, 0x10, imm, 'rec%d' % k)
+    put(g + 14, E(0x34, 0xCC, SH7, 0))                        # i[FC] = eramrd (65536 samples ago)
+    put(g + 15, E(0x14, FC, SH6, 64), 'rec_fb')               # B = old * fb >> 6     (hold: 64, record: 0)
+    put(g + 16, E(0x20, IN_G, 3, 0), 'rec_in')                # B += g[17] * in >> 6  (hold: 0, record: 64)
+    put(g + 19, E(0x34, 0xEB, SH7, 0))                        # eramwr = sat(B(+16))
+    put(g + 20, 0); eram_at(g + 20, 0x10, 0, 'loop_wr')       # WRITE pos + 0, commits at g+30
     sm_end = None
     for v in range(nvoices):
         b = V0 + VSTRIDE * v
@@ -83,20 +88,23 @@ def build(nvoices=NVOICES):
         put(b + 9, E(0x44, phi, SH6, 64))                      # i[PHI] = raw(A(+6)); A = PHI_new
         put(b + 10, E(0x00, AGE, SH6, -64 & 0xFF))             # A -= AGE              -> -X
         put(b + 13, E(0x44, nx, SH3, -128 & 0xFF))             # i[NX] = raw(A(+10)); A = -X * -16 = 16 X
-        put(b + 16, E(0x34, 0xC7, SH7, 0), 'v%d_rdA' % v)      # eramvar = A(+13)
-        eram_at(b + 16, 0x18, 0, 'v%d_rdA' % v)                # READvar +0, commits at b+26
-        put(b + 22, 0)
-        eram_at(b + 22, 0x18, 2, 'v%d_rdB' % v)                # READvar +1 sample, commits at b+32
-        put(b + 30, E(0x34, 0xCC, SH7, 0))                     # i[FC] = eramrd (read A)
-        put(b + 33, op30(6, acc_b=True, flip=True, mem=FC))    # B = i[FC] * (1 - frac)
-        put(b + 34, dmac(acc_b=True))
-        put(b + 35, E(0x34, 0xCD, SH7, 0))                     # i[FD] = eramrd (read B)
-        put(b + 36, op30(6, acc_b=True, clear=False, mem=FD))  # B += i[FD] * frac
-        put(b + 37, dmac(acc_b=True))
-        put(b + 40, E(0x1C, smp, SH7, 0))                      # i[SMP] = sat(B(+37)); B = 0
-        put(b + 41, op30(2, acc_b=True, mem=smp))              # B = SMP * L
-        put(b + 42, dmac(acc_b=True))
-        put(b + 45, E(0x1C, out, SH7, 0))                      # i[OUT] = sat(B(+42)); B = 0
+        # +65536 samples: the read offset stays in 32768..98303 (never negative = never bit 17); the loop is 65536 long
+        for k, c in enumerate(BIAS): put(b + 14 + k, E(0x00, 4, SH3, c))
+        o = len(BIAS)
+        put(b + 16 + o, E(0x34, 0xC7, SH7, 0), 'v%d_rdA' % v)  # eramvar = A(+13+o) = 16 X + 2^28
+        eram_at(b + 16 + o, 0x18, 0, 'v%d_rdA' % v)            # READvar +0, commits at +10
+        put(b + 22 + o, 0)
+        eram_at(b + 22 + o, 0x18, 2, 'v%d_rdB' % v)            # READvar +1 sample
+        put(b + 30 + o, E(0x34, 0xCC, SH7, 0))                 # i[FC] = eramrd (read A)
+        put(b + 33 + o, op30(6, acc_b=True, flip=True, mem=FC))   # B = i[FC] * (1 - frac)
+        put(b + 34 + o, dmac(acc_b=True))
+        put(b + 35 + o, E(0x34, 0xCD, SH7, 0))                 # i[FD] = eramrd (read B)
+        put(b + 36 + o, op30(6, acc_b=True, clear=False, mem=FD))  # B += i[FD] * frac
+        put(b + 37 + o, dmac(acc_b=True))
+        put(b + 40 + o, E(0x1C, smp, SH7, 0))                  # i[SMP] = sat(B); B = 0
+        put(b + 41 + o, op30(2, acc_b=True, mem=smp))          # B = SMP * L
+        put(b + 42 + o, dmac(acc_b=True))
+        put(b + 45 + o, E(0x1C, out, SH7, 0))                  # i[OUT] = sat(B); B = 0
     m = V0 + VSTRIDE * nvoices
     for v in range(nvoices):
         put(m + v, E(0x04 if v == 0 else 0x00, vslot(v, OUT), SH6, 64))
@@ -106,12 +114,14 @@ def build(nvoices=NVOICES):
 
 
 def words(nvoices=NVOICES, rec=False, voices_on=()):
-    """full region START..END-1 as DSP words with the ERAM fields applied (rec = write starts on; voices_on = the voices
-    whose two reads are on)"""
+    """full region START..END-1 as DSP words with the ERAM fields applied (rec: the loop takes the input instead of its
+    own past; voices_on = the voices whose two reads are on)"""
     prog, params, eram = build(nvoices)
     w = [prog.get(i, 0) for i in range(START, END)]
+    w[params['rec_fb'] - START] = set_coef(w[params['rec_fb'] - START], 0 if rec else 64)
+    w[params['rec_in'] - START] = set_coef(w[params['rec_in'] - START], 64 if rec else 0)
     for name, (at, mode, imm) in eram.items():
-        on = rec if name.startswith('rec') else int(name[1:name.index('_')]) in voices_on
+        on = name.startswith('loop') or int(name[1:name.index('_')]) in voices_on
         if not on: continue
         w[at - START] |= mode << 23
         for k, f in enumerate(imm_fields(imm)): w[at + 1 + k - START] |= f << 23
@@ -144,13 +154,13 @@ def live_head():
     return [from_bytes(l[4 * i:4 * i + 4]) for i in range(START)]
 
 
-def simulate(f_in=1000.0, rec_s=0.3, ratios=(1.0, 1.5, 0.5, 2 ** (7 / 12))):
+def simulate(f_in=1000.0, rec_s=0.3, ratios=(1.0, 1.5, 0.5, 2 ** (7 / 12)), lg2=17, wait=3000):
     import math
     nv = len(ratios)
     prog = live_head() + words(nv) + [0] * (768 - END)
     for i, w in HEAD_PATCH.items(): prog[i] = w
     _, params, eram_t = build(nv)
-    gram = [0] * 256; eram = esp.Eram(18)
+    gram = [0] * 256; eram = esp.Eram(lg2)
     core = esp.Core(prog, gram, eram, name='core1')
     def region(rec, on):
         prog[START:END] = words(nv, rec, on)
@@ -171,7 +181,7 @@ def simulate(f_in=1000.0, rec_s=0.3, ratios=(1.0, 1.5, 0.5, 2 ** (7 / 12))):
         if n == 1: coefs['age_g'] = 64; region(True, ())
         tick(int(0.4 * 0x7FFFFF * math.sin(2 * math.pi * f_in * n / FS)))
     region(False, ())
-    for _ in range(3000): tick()                                # time passes after the take
+    for _ in range(wait): tick()                                # time passes after the take
     res = []
     for v, r in enumerate(ratios):
         c2, c1, c0 = delta_fields(r)
@@ -191,4 +201,5 @@ def simulate(f_in=1000.0, rec_s=0.3, ratios=(1.0, 1.5, 0.5, 2 ** (7 / 12))):
 if __name__ == '__main__':
     prog, params, eram = build()
     print('region %03X-%03X, last word %03X, %d words used' % (START, END - 1, max(prog), len(prog)))
-    simulate()
+    for lg2, wait in ((18, 3000), (18, 150000), (17, 100000)):
+        print('ERAM 2^%d, playback %d samples after the take:' % (lg2, wait)); simulate(lg2=lg2, wait=wait)
