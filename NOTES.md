@@ -209,3 +209,7 @@ Flash map: 0x100000-0x10FFFF = user area ($USERDAT), 0x110000-0x1FFFFF = OS. No 
   bit 17. Recording is now two coefficient writes (no ERAM E-bit toggling). The voices keep the +65536 bias (offsets
   32768..98303, never negative). **Hardware: 24/24 triggers right** (4 voices x 1 / 1.5 / 0.5, ~40 s, all -56.4 dBFS).
   Max take 1.48 s for now (longer = more phase bits, a 17.7 format with a 0x1FFFF loop, or slicing).
+- Correction (sim caught it): the +65536 bias read the PREVIOUS loop pass for ~1.48 s after a take (stale data; the
+  hw run hid it because the old loop held the same 1 kHz). Now the voice subtracts half the loop (0x800000 in 16.8)
+  before the x16 and adds 32768 samples after: offset = X mod 65536 in 0..65535 = always the latest pass, never
+  negative. **hw: fresh 700 Hz take, 24/24 right incl. the first trigger right after REC stops.** 50 words/voice.

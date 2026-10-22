@@ -29,8 +29,8 @@ FC, FD = 0xFC, 0xFD                            # eramrd landing cells (0x34 mem 
 def vslot(v, k): return 0x68 + 12 * v + 2 * k
 PHI, LVL, NX, SMP, OUT = range(5)
 G = START
-V0, VSTRIDE = G + 32, 51
-BIAS = (127, 127, 127, 127, 4)                 # A += 0x400000 * c >> 3 each: sum 512 -> 2^28 = +65536 samples in eramvar
+V0, VSTRIDE = G + 32, 50
+BIAS = (127, 127, 2)                           # A += 0x400000 * c >> 3 each: sum 256 -> 2^27 = +32768 samples in eramvar
 LOOP = 0x10000                                 # ERAM loop length in samples (= the 16.8 phase wrap)
 # Roland's head writes 0 to ERAM pos + 0 every sample (word 0x1D: WRITE start, 0x21 eramwr = B = 0): with the clear
 # loop gone that still sweeps the whole ERAM every 2^18 samples (5.9 s) and wiped the takes on hw. Off for Rosetta.
@@ -87,11 +87,12 @@ def build(nvoices=NVOICES):
         put(b + 7, E(0x34, 0xA5, SH7, 0))                      # mc2 = sat(B(+4)) = L_new
         put(b + 9, E(0x44, phi, SH6, 64))                      # i[PHI] = raw(A(+6)); A = PHI_new
         put(b + 10, E(0x00, AGE, SH6, -64 & 0xFF))             # A -= AGE              -> -X
-        put(b + 13, E(0x44, nx, SH3, -128 & 0xFF))             # i[NX] = raw(A(+10)); A = -X * -16 = 16 X
-        # +65536 samples: the read offset stays in 32768..98303 (never negative = never bit 17); the loop is 65536 long
-        for k, c in enumerate(BIAS): put(b + 14 + k, E(0x00, 4, SH3, c))
-        o = len(BIAS)
-        put(b + 16 + o, E(0x34, 0xC7, SH7, 0), 'v%d_rdA' % v)  # eramvar = A(+13+o) = 16 X + 2^28
+        put(b + 11, E(0x00, 4, SH6, -128 & 0xFF))              # A -= 0x800000         -> -X' = -(X + half the loop)
+        put(b + 14, E(0x44, nx, SH3, -128 & 0xFF))             # i[NX] = raw(A(+11)) (wraps); A = 16 X' (signed)
+        # + half the loop back: offset = X mod 65536 in 0..65535 (never negative = never bit 17, always the latest pass)
+        for k, c in enumerate(BIAS): put(b + 15 + k, E(0x00, 4, SH3, c))
+        o = 4
+        put(b + 16 + o, E(0x34, 0xC7, SH7, 0), 'v%d_rdA' % v)  # eramvar = A(+17) = 16 (X' + 2^23) = 16 (X mod 2^24)
         eram_at(b + 16 + o, 0x18, 0, 'v%d_rdA' % v)            # READvar +0, commits at +10
         put(b + 22 + o, 0)
         eram_at(b + 22 + o, 0x18, 2, 'v%d_rdB' % v)            # READvar +1 sample
@@ -201,5 +202,5 @@ def simulate(f_in=1000.0, rec_s=0.3, ratios=(1.0, 1.5, 0.5, 2 ** (7 / 12)), lg2=
 if __name__ == '__main__':
     prog, params, eram = build()
     print('region %03X-%03X, last word %03X, %d words used' % (START, END - 1, max(prog), len(prog)))
-    for lg2, wait in ((18, 3000), (18, 150000), (17, 100000)):
+    for lg2, wait in ((18, 200), (18, 30000), (18, 150000), (17, 100000)):
         print('ERAM 2^%d, playback %d samples after the take:' % (lg2, wait)); simulate(lg2=lg2, wait=wait)
