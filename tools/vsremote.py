@@ -14,6 +14,11 @@ usage:
   python -I tools/vsremote.py dspw 0 0x2C5 HHHHHHHH        one DSP word (4 bytes, ROM order + E byte)
   python -I tools/vsremote.py tone [--secs 2]              SOUND TEST > TONE, record, peak Hz / level per channel
   python -I tools/vsremote.py thru [--hz 1000]             SOUND TEST > THRU, play a tone into the VS, record
+  python -I tools/vsremote.py update <new os.bin> --from <os.bin that runs now> [--page1]     new firmware, 0.15+
+                                                           (sends only what differs; the unit checks the whole page
+                                                           before it writes, then restarts. KEEP THE POWER ON)
+  python -I tools/vsremote.py rescue <new os.bin> --from <os.bin that is in the flash>        the same for a build that
+                                                           does not start: run it, then switch the VS off and on
   options: --midi SUB (out), --midiin SUB, --audio SUB (record), --play SUB (playback), --rate 48000
 """
 import ctypes, os, sys, time, wave
@@ -112,11 +117,63 @@ def analyse(path):
     return out
 
 
+def fletcher(data):
+    a = b = 0
+    for x in data: a = (a + x) & 0xFFFFFFFF; b = (b + a) & 0xFFFFFFFF
+    return a, b
+
+
+def update(vs, new, old, page1=False, rescue=False, log=print):
+    """send the differing pages to the updater (updater.py). new / old = OS images 0x110000-0x1FFFFF (0xF0000 bytes)"""
+    assert len(new) == len(old) == 0xF0000, 'an OS image has 0xF0000 bytes'
+    total = (sum(new[:0xEFF00]) - sum(new[0x64A:0x64A + 31])) & 0xFFFFFFFF
+    assert int.from_bytes(new[0xEFF00:0xEFF04], 'big') == total, 'flash sum of the new image is wrong'
+    pages = [p for p in range(1, 16) if new[(p - 1) << 16:p << 16] != old[(p - 1) << 16:p << 16]]
+    if not pages: log('nothing to do: same image'); return False
+    if 1 in pages and not page1:
+        raise SystemExit('page 1 (Roland boot code + header) differs. Ordinary builds never touch it: use the card for this '
+                         'one, or add --page1')
+    if rescue:
+        log('waiting for the VS: switch it off and on now'); end = time.time() + 120
+        while time.time() < end:
+            vs.sysex([0x7E], timeout=0.02)
+            r = vs.sysex([1], timeout=0.05)
+            if r == b'UPD1': break
+        else: raise SystemExit('the VS did not answer')
+    else:
+        log('running now:', vs.ping()); vs.sysex([6, *b'UPD'], timeout=0.3)
+        for _ in range(20):
+            if vs.sysex([1], timeout=0.3) == b'UPD1': break
+        else: raise SystemExit('the updater did not start (nothing was written)')
+
+    def cmd(body, what, timeout=3.0):
+        for k in range(4):                                  # all of these are safe to repeat
+            r = vs.sysex(body, timeout)
+            if r == b'\0': return
+        raise SystemExit('%s failed (answer %s). The VS stays in the updater: run this again' % (what, r))
+    for p in pages:
+        a, b = new[(p - 1) << 16:p << 16], old[(p - 1) << 16:p << 16]
+        todo = [o for o in range(0, 0x10000, 64) if a[o:o + 64] != b[o:o + 64]]
+        log('page %d: %d bytes' % (p, 64 * len(todo)))
+        cmd([0x20, p], 'loading page %d' % p)
+        for o in todo:
+            d = a[o:o + 64]
+            cmd([0x21] + nib(o, 4) + nib(sum(d) & 0xFF, 2) + sum((nib(x, 2) for x in d), []), 'data at %04X' % o)
+        f = fletcher(a)
+        r = vs.sysex([0x22, p] + nib(f[0], 8) + nib(f[1], 8), timeout=60)
+        if r == b'\1': raise SystemExit('page %d: the unit holds something other than --from. Nothing written' % p)
+        if r != b'\0': raise SystemExit('page %d: write answer %s. LEAVE THE POWER ON and run this again' % (p, r))
+        log('page %d written and checked by the unit' % p)
+    vs.sysex([0x23], timeout=2)
+    log('restarting'); return True
+
+
 def main():
     rate = int(opt('--rate', '48000')); audio = opt('--audio', 'focusrite'); play = opt('--play', None)
     secs = float(opt('--secs', '2')); hz = float(opt('--hz', '1000'))
     mo, mi = opt('--midi'), opt('--midiin')
-    a = sys.argv[1:]
+    old = opt('--from'); page1 = '--page1' in sys.argv
+    a = [x for x in sys.argv[1:] if x != '--page1']
     if not a or a[0] == 'ports':
         print('MIDI out:', wm.midi_outs()); print('MIDI in:', wm.midi_ins()); print('audio in:', wm.wave_ins())
         print('audio out:', wm.wave_outs()); return
@@ -131,6 +188,9 @@ def main():
             d = vs.read(int(a[1], 0), int(a[2], 0)); print(d.hex(' '), '|', d)
         elif c == 'write': vs.write(int(a[1], 0), bytes.fromhex(a[2])); print('ok')
         elif c == 'dspw': vs.dspw(int(a[1]), int(a[2], 0), bytes.fromhex(a[3])); print('ok')
+        elif c in ('update', 'rescue'):
+            if not old: raise SystemExit('--from is missing')
+            update(vs, open(a[1], 'rb').read(), open(old, 'rb').read(), page1, c == 'rescue')
         elif c in ('tone', 'thru'):
             print('VS:', vs.ping())
             vs.sound(0 if c == 'tone' else 1); time.sleep(0.3)

@@ -14,6 +14,8 @@ Protocol (PC -> VS, all numbers in SysEx are sent as 4-bit nibbles, high nibble 
   F0 7D 56 03 a*6 (d*2)... F7        write bytes at a          -> F0 7D 56 43 F7
   F0 7D 56 04 c i*3 w*8 F7           DSP word: core c, index i, 4 bytes (ROM order + E) -> F0 7D 56 44 F7
   F0 7D 56 05 k*2 F7                 key press code k (any code) -> F0 7D 56 45 F7
+  F0 7D 56 06 'U' 'P' 'D' F7         start the updater (updater.py), no reply: ping until 'UPD1' answers
+A message with a wrong length is dropped (before 0.15 a cut-off write ran with a huge count).
 midi_poll() is called from the menu's event wait: it drains the ring and acts on complete messages.
 """
 GETB, PUTB, POSTEV = 0x7258, 0x7316, 0x11D44E
@@ -21,8 +23,9 @@ DSP_WORD, DSP_LATCH, LATCH_SHADOW = 0x5A3A, 0x4DCA, 0x5B5801
 SX_MAX = 0x90
 
 
-def emit(a, ram, version, note_hook=None):
-    """note_hook: label called with r0l = note, r0h = velocity (0 = off) for note on / off on channels 1-15"""
+def emit(a, ram, version, note_hook=None, off_hook=None, update_entry=None):
+    """note_hook: label called with r0l = note, r0h = velocity (0 = off) for note on / off on channels 1-15;
+    off_hook: label for CC 120 / 123 on those channels; update_entry: address of the updater's launcher (command 06)"""
     STATUS, NEED, NDATA, D0, D1, SXON = ram, ram + 1, ram + 2, ram + 3, ram + 4, ram + 5
     SXLEN, SCR, BUF = ram + 6, ram + 8, ram + 0x10
     end = BUF + SX_MAX
@@ -81,6 +84,7 @@ def emit(a, ram, version, note_hook=None):
     a.mov_b_rr('r0l', 'r6l')
     a.cmp_b_imm(0xF0, 'r6l'); a.bne('mp_1')
     a.mov_b_imm(1, 'r0l'); a.mov_b_to_abs('r0l', SXON); a.mov_w_imm(0, 0); a.mov_w_to_abs(0, SXLEN)
+    a.mov_b_to_abs('r0l', STATUS)                                  # SysEx ends running status
     a.bra16('mp_next')
     a.label('mp_1')
     a.cmp_b_imm(0xF7, 'r6l'); a.bne('mp_2')
@@ -93,10 +97,12 @@ def emit(a, ram, version, note_hook=None):
     a.btst_imm(7, 'r6l'); a.beq('mp_sxd')
     a.mov_b_imm(0, 'r0l'); a.mov_b_to_abs('r0l', SXON); a.bra('mp_3')   # status inside SysEx: abort it
     a.label('mp_sxd')
-    a.mov_w_from_abs(SXLEN, 0); a.cmp_w_imm(SX_MAX, 0); a.bcc16('mp_next')
+    a.mov_w_from_abs(SXLEN, 0); a.cmp_w_imm(SX_MAX, 0); a.bcc16('mp_long')
     a.mov_l_imm(BUF, 1); a.extu_l(0); a.add_l_rr(0, 1); a.mov_b_st('r6l', 1)
     a.mov_w_from_abs(SXLEN, 0); a.add_w_imm(1, 0); a.mov_w_to_abs(0, SXLEN)
     a.bra16('mp_next')
+    a.label('mp_long')                                             # too long: drop it, never run half a message
+    a.mov_b_imm(0, 'r0l'); a.mov_b_to_abs('r0l', SXON); a.bra16('mp_next')
     a.label('mp_3')
     a.btst_imm(7, 'r6l'); a.beq('mp_data')
     a.mov_b_imm(0, 'r0l'); a.mov_b_to_abs('r0l', NDATA)
@@ -118,6 +124,7 @@ def emit(a, ram, version, note_hook=None):
     a.mov_b_to_abs('r6l', D1); a.mov_b_imm(0, 'r0l'); a.mov_b_to_abs('r0l', NDATA)
     a.mov_b_from_abs(STATUS, 'r0l')
     a.cmp_b_imm(0x9F, 'r0l'); a.beq16('mp_key')
+    a.cmp_b_imm(0x8F, 'r0l'); a.beq16('mp_next')                   # key channel: no note off
     if note_hook:
         a.mov_b_rr('r0l', 'r1l'); a.and_b_imm(0xF0, 'r1l')
         a.cmp_b_imm(0x90, 'r1l'); a.beq16('mp_non')
@@ -131,6 +138,13 @@ def emit(a, ram, version, note_hook=None):
     a.mov_b_from_abs(D1, 'r0l'); a.cmp_b_imm(0, 'r0l'); a.beq16('mp_next')       # note off as velocity 0
     a.mov_b_from_abs(D0, 'r0l'); a.extu_w(0); a.bsr16('post_key'); a.bra16('mp_next')
     a.label('mp_cc')
+    if off_hook:
+        a.cmp_b_imm(0xBF, 'r0l'); a.beq('mp_cc16')
+        a.and_b_imm(0xF0, 'r0l'); a.cmp_b_imm(0xB0, 'r0l'); a.bne16('mp_next')
+        a.mov_b_from_abs(D0, 'r0l'); a.cmp_b_imm(120, 'r0l'); a.beq('mp_aoff')
+        a.cmp_b_imm(123, 'r0l'); a.bne16('mp_next')
+        a.label('mp_aoff'); a.bsr16(off_hook); a.bra16('mp_next')
+        a.label('mp_cc16')
     a.cmp_b_imm(0xBF, 'r0l'); a.bne16('mp_next')
     a.mov_b_from_abs(D0, 'r0l'); a.cmp_b_imm(1, 'r0l'); a.bne16('mp_next')
     a.mov_b_from_abs(D1, 'r0l'); a.extu_w(0); a.add_w_imm(0xFFC0, 0)               # delta = v - 64
@@ -142,6 +156,7 @@ def emit(a, ram, version, note_hook=None):
 
     # ---- sx_exec: BUF = 7D 56 cmd args ----
     a.label('sx_exec')
+    a.mov_w_from_abs(SXLEN, 0); a.cmp_w_imm(3, 0); a.bcs16('sx_ret')
     a.mov_b_from_abs(BUF, 'r0l'); a.cmp_b_imm(0x7D, 'r0l'); a.bne16('sx_ret')
     a.mov_b_from_abs(BUF + 1, 'r0l'); a.cmp_b_imm(0x56, 'r0l'); a.bne16('sx_ret')
     a.mov_b_from_abs(BUF + 2, 'r0l')
@@ -150,8 +165,18 @@ def emit(a, ram, version, note_hook=None):
     a.cmp_b_imm(3, 'r0l'); a.beq16('sx_write')
     a.cmp_b_imm(4, 'r0l'); a.beq16('sx_dsp')
     a.cmp_b_imm(5, 'r0l'); a.beq16('sx_key')
+    if update_entry:
+        a.cmp_b_imm(6, 'r0l'); a.beq16('sx_upd')
     a.label('sx_ret')
     a.rts()
+    def need(n):                                                    # exact length, else no action and no reply
+        a.mov_w_from_abs(SXLEN, 0); a.cmp_w_imm(n, 0); a.bne16('sx_ret')
+    if update_entry:                                                # F0 7D 56 06 'UPD' F7 -> updater (no return)
+        a.label('sx_upd')
+        need(6)
+        for k, ch in enumerate(b'UPD'):
+            a.mov_b_from_abs(BUF + 3 + k, 'r0l'); a.cmp_b_imm(ch, 'r0l'); a.bne16('sx_ret')
+        a.jmp(update_entry)
     # ping
     a.label('sx_ping')
     tx_head(0x41)
@@ -163,6 +188,7 @@ def emit(a, ram, version, note_hook=None):
     tx_imm(0xF7); a.rts()
     # read: addr 6 nibbles at 3, count 2 nibbles at 9
     a.label('sx_read')
+    need(11)
     getn(3, 6); a.push_l(0)
     getn(9, 2); a.mov_w_rr(0, 13)                                      # e5 = count
     a.cmp_w_imm(65, 13); a.bcs('sr_ok'); a.mov_w_imm(64, 13)
@@ -177,6 +203,8 @@ def emit(a, ram, version, note_hook=None):
     tx_imm(0xF7); a.rts()
     # write: addr at 3, data pairs from 9
     a.label('sx_write')
+    a.mov_w_from_abs(SXLEN, 0); a.cmp_w_imm(11, 0); a.bcs16('sx_ret')   # 9 header bytes + at least one byte
+    a.btst_imm(0, 'r0l'); a.beq16('sx_ret')                             # and whole bytes
     getn(3, 6); a.mov_l_rr(0, 6)                                       # er6 = address
     a.mov_w_from_abs(SXLEN, 0); a.add_w_imm(0xFFF7, 0); a.shlr_w(0); a.mov_w_rr(0, 13)   # e5 = (len - 9) / 2
     a.mov_w_imm(9, 4)
@@ -188,6 +216,7 @@ def emit(a, ram, version, note_hook=None):
     tx_head(0x43); tx_imm(0xF7); a.rts()
     # DSP word: core at 3 (1 nibble), index at 4 (3 nibbles), bytes at 7, 9, 11, 13
     a.label('sx_dsp')
+    need(15)
     for k in range(4):
         getn(7 + 2 * k, 2); a.mov_b_to_abs('r0l', SCR + k)
     a.mov_b_from_abs(LATCH_SHADOW, 'r0l'); a.and_b_imm(0xFE, 'r0l'); a.mov_b_to_abs('r0l', LATCH_SHADOW)
@@ -201,6 +230,7 @@ def emit(a, ram, version, note_hook=None):
     tx_head(0x44); tx_imm(0xF7); a.rts()
     # key
     a.label('sx_key')
+    need(5)
     getn(3, 2); a.extu_w(0); a.bsr16('post_key')
     tx_head(0x45); tx_imm(0xF7); a.rts()
 

@@ -101,7 +101,7 @@ Flash map: 0x100000-0x10FFFF = user area ($USERDAT), 0x110000-0x1FFFFF = OS. No 
 - Event queue: ring of 128 x 12 bytes at 0x5B7A34, write index 0x5B8034, read index 0x5B8035. 0x11D3F8(dst on stack) pops one (empty -> type 0); 0x11D44E posts (12-byte event on the stack); 0x11D4CC flushes.
 - Event = w type, w a, w b, w c, l timestamp. **Type 1 = panel key {a = 1 press, b = key code (+ shift offsets 0x5B7926/0x5B7928)}** (scanner 0x11C6E2); **type 2 = dial {a = signed delta x accel}** (encoder IRQ 0x11C916 reads GA 0x200020 high byte).
 - Stock main loop 0x11B588: pops an event, dispatches by type (1 0x14E84E, 2 0x177898, 3 0x15EEC6, 4 0x163AF6), then 0x117D48 (the huge hand-written screen switch). Housekeeping each pass: 0x142A20, 0x177612, 0x13E6B6, 0x115AE6.
-- RAM: init data 0x5B58E4 (from flash 0x1F6EEE, 0x11BC), bss 0x5B6AA0-0x5EF32A, heap 0x5EF32A-0x5FFFFF (cleared at boot). Low DRAM: LCD 0x403200, disk sector buffer 0x403464 (64 KB), serial rings 0x401200 + n*0x800, big buffers from 0x413A8C. **On-chip 0xFFDC00-0xFFEBFF is unused (only stack depth); Rosetta's variables live at 0xFFDC00.**
+- RAM: init data 0x5B58E4 (from flash 0x1F6EEE, 0x11BC), bss 0x5B6AA0-0x5EF32A, heap 0x5EF32A-0x5FFFFF (cleared at boot). Low DRAM: LCD 0x403200, disk sector buffer 0x403464 (64 KB), serial rings 0x401200 + n*0x800, big buffers from 0x413A8C. **On-chip RAM is only 0xFFEC00-0xFFFBFF (0xFFDC00 is not RAM: that was the 0.06 bug); Rosetta's variables start at 0xFFEC00.**
 - Free flash: 0x1F80AA-0x1FFEFF (~32 KB). Rosetta code at 0x1F9000.
 - **UI rule (user): the folder-tab bar is for the home screen only; pages entered from it use the full 32 px (no top bar).**
 - **0.06 hook:** 0x11B588 `mov.w @er5,r0; cmp.w #3,r0` -> `jsr hook; nop`. hook runs home() once per power-on (magic 'RSTA' at 0xFFDC00), then redoes the 2 instructions; rts keeps the CCR for the following bne. home saves the LCD buffer, runs its own menu on Roland's event queue, restores the buffer on RECORDER.
@@ -223,3 +223,29 @@ Flash map: 0x100000-0x10FFFF = user area ($USERDAT), 0x110000-0x1FFFFF = OS. No 
   EXIT: voices + REC off, core 0 back to Roland's words; the core-1 program stays (take kept).
 - Emulator test (build_v014 --test): the core-1 image after load / rec on / rec off / play / note on / note off / exit
   matches the vssamp model; screens inspected. Not on hw yet.
+
+## 0.15: review + updates over MIDI (2026-12-30, emulator / simulator tested, NOT on hardware)
+Found in the review of 0.14 and fixed:
+- A take longer than 1.48 s came out rotated and a shorter one ran on into older audio. Takes now end at 1.47 s, the rest of the loop is filled with silence, plays stop at the end of the take (`test_take.py`).
+- A cut-off or over-long MIDI message was still executed; a cut-off memory write ran with a huge count over the RAM. Wrong lengths are dropped.
+- Notes take a free voice first, a stolen voice is faded (5 ms), velocity works, CC 120 / 123 = all notes off.
+- Less of our code before Roland's update check: only the Setup ERROR filter. The two drive-setup patches of 0.12 are gone.
+- Known, not fixed: STOCK VS after SAMPLER needs a power cycle (core 1 still holds the sampler).
+
+Updater (`tools/updater.py`, block 0x1F8100, RAM program at 0x594000):
+- Ways in: `vsremote.py update` from the running OS, or during the first 300 ms of Rosetta at power-on (F0 7D 56 7E F7, or a press of EXIT) for a build that crashes later (`vsremote.py rescue`).
+- Interrupts off, only mask-ROM routines, one 64 KB page at a time, whole page checked (Fletcher) before the write, ROM 0x6FD0 verifies after it. Restart = watchdog reset (register use from the H8S/2655 family, untested; else it asks for the power switch).
+- Ordinary builds change page 15 (0x1F0000) only. The full Rosetta area (17.5 KB) is about 13 s of MIDI by calculation, plus the write.
+- **Weak spot: power lost during the page write (1-3 s).** Page 15 also holds Roland's start-up data (0x1F6EEE), so that unit would not reach any update menu.
+- Roland's own disk and MIDI updates run before all Rosetta screens, so a crashing Rosetta can always be replaced by hand.
+
+## Wi-Fi board inside the VS-840EX (plan, nothing wired)
+ESP32-S3 on the internal MIDI lines: SCI0, 31250 baud (SCI0 itself can go up to 625k at 20 MHz once both ends agree).
+| ESP | VS | How |
+|---|---|---|
+| 5V, GND | logic +5 V, GND | the supply's spare current is not checked |
+| GPIO out | MIDI receive line, after the opto-coupler | diode, stripe towards the ESP; the ESP only pulls low, so the MIDI IN socket keeps working. Needs a pull-up on that line: check |
+| GPIO in | MIDI send line, before the socket | 1k in line + 2.2k to GND (5 V -> 3.4 V) |
+| later | codec AK4520A clock, word clock, data out | 3 dividers: hear the unit over Wi-Fi without the interface |
+| later | CPU reset | rescue without the power switch |
+Still needed: a board photo (codec, MIDI opto-coupler, 5 V point) and the service manual page. Points are not picked yet.

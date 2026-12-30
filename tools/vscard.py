@@ -8,6 +8,7 @@ write it back raw with cardwrite.py.
   python -I tools/vscard.py check <volume.img>
   python -I tools/vscard.py fix-svi <in.img> <out.img>      undo Windows' SVI damage (2026-10-21 card)
   python -I tools/vscard.py add <in.img> <out.img> <file> [NAME.EXT]
+  python -I tools/vscard.py replace <in.img> <out.img> <file> [NAME.EXT]      same size, same clusters
 """
 import struct, sys
 
@@ -93,6 +94,16 @@ class Vol:
         raise SystemExit('root directory full')
 
 
+def replace(v, data, name83):
+    for o, nm, at, c, sz in v.entries(v.root0, v.nroot):
+        if nm.encode('latin1') == name83 and sz == len(data):
+            ch, _ = v.chain(c)
+            for k, cl in enumerate(ch):
+                p = v.data0 + (cl - 2) * v.cl; d = data[k * v.cl:(k + 1) * v.cl]; v.b[p:p + len(d)] = d
+            return ch
+    raise SystemExit('no file of that name and size')
+
+
 def fix_svi(v):
     """Windows' FAT12 writes for its SVI folder (cluster 54) + 2 files (98, 142) each hit 1.5 FAT16 bytes.
     Lost values solved from chain constraints (every used cluster has one predecessor, takes = 168 clusters)."""
@@ -121,10 +132,11 @@ if __name__ == '__main__':
         sys.exit(0 if v.check() else 1)
     if cmd == 'fix-svi':
         fix_svi(v)
-    elif cmd == 'add':
+    elif cmd in ('add', 'replace'):
         data = open(sys.argv[4], 'rb').read()
         name = sys.argv[5] if len(sys.argv) > 5 else sys.argv[4].replace('\\', '/').rsplit('/', 1)[1]
         base, ext = name.upper().split('.')
-        print('added at clusters', v.add(data, (base.ljust(8) + ext.ljust(3)).encode('ascii')))
+        n83 = (base.ljust(8) + ext.ljust(3)).encode('ascii')
+        print(cmd, 'at clusters', v.add(data, n83) if cmd == 'add' else replace(v, data, n83))
     open(sys.argv[3], 'wb').write(v.b)
     print('check after:'); v.check()
