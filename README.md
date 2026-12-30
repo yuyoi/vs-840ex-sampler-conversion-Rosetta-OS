@@ -4,11 +4,10 @@
 
 # VS-840EX Rosetta OS (sampler conversion)
 
-> **Runs on real hardware (Rosetta OS 0.07, 2026-10-21).** A VS-840EX boots into the Roland-chan / ROSETTA boot
-> animation and then the **Rosetta home menu** (HR-GP5-style folder-tab UI, keys and dial). RECORDER returns to the
-> stock VS. Installs from a CF card (or Zip, or MIDI). The menu entries for the looper, FX, sampler and synth are
-> placeholders for now: the real features come next. Published early so people can follow along, check the
-> findings and help. Questions, hardware reports and ideas: **[Discord](https://discord.gg/R3CQkFdRtf)**.
+> **Work in progress (2026-12-30).** On a real VS-840EX: it boots into Rosetta, makes its own sound, and the sampler
+> engine records and plays back at different pitches (loaded live over MIDI, build 0.12). **The newest build, 0.15, has the SAMPLER
+> page and firmware updates over MIDI. It passes the emulator and DSP simulator tests but has not run on hardware
+> yet.** Questions, hardware reports and ideas: **[Discord](https://discord.gg/R3CQkFdRtf)**.
 
 Goal: turn the Roland **VS-840EX** digital studio into a **guitar looper / sampler / synth**, by porting the
 [SP-808 Rosetta Looper OS](https://github.com/yuyoi/Sp-808-rosetta-looper-OS-). It's the same platform: an
@@ -49,6 +48,21 @@ Part of the Rosetta family, after [Rosetta ROM](https://github.com/yuyoi/Rompler
 - **Emulator** (`vsemu.py`): runs the real ROM and OS routines with the VS memory map; it faults on memory that
   doesn't exist and the build tests trap any write from Rosetta code outside the screen, its own RAM and the stack.
 
+## New in 0.15
+
+- **SAMPLER page:** REC (up to 1.47 s from INPUT 1), PLAY, PLAY -12, PLAY +7, STOP ALL. MIDI notes on channels 1-15 play
+  4 voices, C4 = original pitch, with velocity.
+- **Firmware updates over MIDI**, so later builds need no card: `vsremote.py update` sends only what changed, the unit
+  checks the whole block before it writes, then restarts. A build that crashes can be replaced in the first 300 ms of
+  Rosetta's start-up (`vsremote.py rescue`, or tap EXIT).
+- **Never cut the power while a block is written (1-3 s).** The unit might not start again, and there is no menu to
+  repair it from.
+
+## Planned: a Wi-Fi board inside
+
+*Idea: yuyoi.* An ESP32-S3 on the internal MIDI lines, for updates, remote control and tests over Wi-Fi. Nothing is wired
+yet; the plan is at the end of `NOTES.md`.
+
 ## State in one look
 
 | part | state |
@@ -57,10 +71,14 @@ Part of the Rosetta family, after [Rosetta ROM](https://github.com/yuyoi/Rompler
 | install from CF (disk update), card tools without Windows writing to the card | works on hardware |
 | boot ROM dump (0.03), Roland-chan splash | works on hardware |
 | boot animation + Rosetta home menu (0.07) | **works on hardware** |
-| SOUND TEST (0.08): own DSP block in core 0, tone 440 / input thru / both / off | built; thru silent on hw, being debugged over MIDI |
-| MIDI remote (0.09): keys, dial, ping, memory read/write, live DSP word writes over SysEx + `vsremote.py` loop tests | emulator-tested |
-| "Setup ERROR -32746" with a CF card in place of the Zip (stock behaviour, ENTER continues) | being investigated |
-| sampler / synth (new direction: no recorder) | next: the VS's ESP2 = the SP-808's two-core chip, KEYS/DDS port |
+| own sound: 440 Hz tone on MASTER OUT (0.10), input through | works on hardware |
+| MIDI remote: keys, dial, memory, DSP words + `vsremote.py` loop tests | works on hardware |
+| sampler engine: record + pitched playback in the ESP2's delay RAM | works on hardware, 24 of 24 test triggers (live over MIDI) |
+| SAMPLER page + MIDI notes (0.15) | emulator and simulator tested |
+| firmware update over MIDI (0.15) | emulator tested |
+| "Setup ERROR" with a CF card in place of the Zip | still shows on 0.12; fix is in 0.13+, untested on hardware |
+| SYNTH and FX pages | not started, "coming soon" |
+| Wi-Fi board | plan only |
 
 ## Use
 
@@ -70,7 +88,7 @@ Roland's copyrighted code and is not in this repo. Unzip it into `upd/x_VS840EXv
 ```
 python -I tools/decode_upd.py upd/x_VS840EXv205 upd/raw.bin             # Roland update -> raw pages
 python -I -c "d=open('upd/raw.bin','rb').read(); open('vs840ex_v205_os.bin','wb').write(d[0x10000:0x100000])"
-python -I tools/build_v007.py                                            # -> work/v007/rosetta-1..8.mid + $SYSPRO2.VS1
+python -I tools/build_v015.py                                            # -> work/v015/rosetta-1..8.mid + $SYSPRO2.VS1
 ```
 
 The boot animation frames come from the SP-808 project (`sp808/assets/roland_chan_frames.npz`, checked out next to
@@ -81,7 +99,7 @@ Install, either way:
 - **Disk (tested):** put `$SYSPRO2.VS1` in the root of a VS-formatted Zip/CF and power on: "Version up ?" -> YES.
   Use `vscard.py add` + `cardwrite.py`; **don't copy it with Windows Explorer** (see the card note above).
 - **MIDI:** hold **MODE + INPUT + ENTER** at power-on, answer YES to "Receive MIDI-EX?", then run
-  `python -I tools/send_smf.py work/v007` (Windows, any MIDI interface). Answer YES at the end and power-cycle.
+  `python -I tools/send_smf.py work/v015` (Windows, any MIDI interface). Answer YES at the end and power-cycle.
 
 Back to stock at any time: the same way with Roland's own update files.
 
@@ -93,9 +111,12 @@ built images or SMFs: share this repo instead.
 | File | |
 |---|---|
 | `tools/decode_upd.py`, `tools/make_smf.py` | Roland SMF update <-> OS image, all checksums recomputed |
-| `tools/build_v001.py` .. `tools/build_v007.py` | each version as a build script (`build_v007.py` = current) |
+| `tools/build_v001.py` .. `tools/build_v015.py` | each version as a build script (`build_v015.py` = current; older ones may need the tools of their own commit) |
 | `tools/vsdsp.py` | Rosetta DSP blocks for core 0 (saw / thru), checked in the esp.py cycle simulator |
 | `tools/midirem.py`, `tools/vsremote.py`, `tools/winmidi.py` | MIDI remote in the firmware; PC side: keys, SysEx, record + analyse audio |
+| `tools/vssamp.py`, `tools/sampfw.py` | the sampler: DSP program with simulator, and its firmware side |
+| `tools/updater.py` | firmware updates over MIDI and the start-up rescue window |
+| `tools/test_updater.py`, `tools/test_take.py` | updater test on the emulator, recording test in the DSP simulator |
 | `tools/rui.py` | Rosetta UI library: pixel text with the ROM font, bold, rectangles, clipping (H8S code) |
 | `tools/vsemu.py` | VS-840EX memory map on the H8S emulator (ROM + OS + LCD), faults on non-existent RAM |
 | `tools/send_smf.py` | play the update SMFs to a MIDI out (winmm SysEx) |
@@ -118,10 +139,8 @@ built images or SMFs: share this repo instead.
 - [x] Rosetta OS 0.01 on hardware (version string, flash sum).
 - [x] Dump the boot ROM (0.03); map its reset path and recovery.
 - [x] LCD, font, events, key combos; Roland-chan boot screen + animation; Rosetta home menu (0.07).
-- [ ] Kill "Setup ERROR" with CF cards; way back from the recorder to Rosetta.
-- [x] SOUND TEST (0.08) + MIDI remote and loop-test tool (0.09).
-- [ ] Audio I/O confirmed on hw (tone, thru) over the MIDI + audio loop.
-- [ ] Sampler / synth: port the SP-808 KEYS + DDS-DSP programs to the VS's ESP2.
-- [ ] Map the DSP program (one ESP2: mixer, EQ, effects) and the free budget.
-- [ ] Looper on the tracks: layers = tracks, faders = levels, foot switch = REC / PLAY / DUB / undo.
-- [ ] Own DSP effects (port the SP-808 MFX), sampler, DDS-DSP synth.
+- [x] SOUND TEST and MIDI remote with loop tests; audio in and out confirmed on hardware.
+- [x] Sampler engine on hardware.
+- [ ] 0.15 on hardware: quiet boot, SAMPLER page, update over MIDI.
+- [ ] Wi-Fi board.
+- [ ] SYNTH and FX pages, longer takes.
