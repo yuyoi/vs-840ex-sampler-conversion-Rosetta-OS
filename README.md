@@ -23,7 +23,7 @@ Part of the Rosetta family, after [Rosetta ROM](https://github.com/yuyoi/Rompler
 - **Boots into Rosetta (0.07, on hardware):** the stock splash is replaced by the Roland-chan + ROSETTA picture, then
   the 45-frame SP-808 boot animation plays (any key skips) and the **Rosetta home menu** comes up: black folder tab
   with the bold title, status on the right, 3 rows, inverted selection bar, scroll bar. UP/DOWN or the dial move,
-  ENTER opens, RECORDER goes to the stock VS. Pages entered from home use the full screen (no tab bar).
+  ENTER opens, STOCK VS (the last row) goes to Roland's own screens. Pages entered from home use the full screen (no tab bar).
 - **Decode Roland's update** (`VS840EXv205.zip`: 8 SMF files of SysEx, model ID `00 0C`) into the plain OS image.
   7-bit packed data, no compression, no encryption. `decode_upd.py` was checked against the plain VS-840's
   Zip-disk update (`$SYSPRO2.VS1`, a raw image): **0 bytes differ**.
@@ -35,7 +35,8 @@ Part of the Rosetta family, after [Rosetta ROM](https://github.com/yuyoi/Rompler
 - **Boot ROM dumped** (0.03, on hardware) through Roland's own hidden "SYSTEM FILE Wr" developer function, pointed at
   address 0: the H8S/2655's 128 KB mask ROM. It checks only the "NM_SYSTEM" header of the flash; if that is broken
   it reflashes from raw disk sectors. **A build with a good header that crashes has no ROM rescue**, so all Rosetta
-  code runs **after the OS's own update-file check**: a disk update ("Version up ?") always stays reachable.
+  screens run **after the OS's own update-file check** ("Version up ?"). Only a small filter that hides the "Setup ERROR"
+  box runs earlier.
 - **LCD decoded:** 136 x 32 dots in a RAM shadow buffer (0x403200, 17 strips of 8 px) streamed to the glass by a
   ROM interrupt; the ROM's 5x7 font is reused for pixel-positioned text (`rui.py`).
 - **Panel and events decoded:** Roland's event queue (keys, dial), all power-on key combos (test modes, MIDI update,
