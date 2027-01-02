@@ -2,7 +2,7 @@
 
 <p align="center"><img src="assets/rosetta_vs840_boot.gif" width="560" alt="Rosetta OS boot animation and home menu on the VS-840EX LCD (emulator render)"></p>
 
-<p align="center"><a href="https://discord.gg/R3CQkFdRtf"><img src="https://img.shields.io/badge/Discord-join%20the%20server-5865F2?logo=discord&logoColor=white" alt="Join the Discord"></a></p>
+<p align="center"><a href="https://discord.gg/R3CQkFdRtf"><img src="https://img.shields.io/badge/Discord-join%20the%20server-5865F2?logo=discord&logoColor=white" alt="Join the Discord"></a> <a href="https://www.facebook.com/profile.php?id=61598448387037"><img src="https://img.shields.io/badge/Facebook-follow%20Rosetta%20OS-0866FF?logo=facebook&logoColor=white" alt="Follow Rosetta OS on Facebook"></a></p>
 
 # VS-840EX Rosetta OS (sampler conversion)
 
